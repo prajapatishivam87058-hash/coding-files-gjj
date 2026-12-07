@@ -1,0 +1,48 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Unzip the newest zip file
+        run: |
+          best=""
+          bestt=0
+          while IFS= read -r -d '' f; do
+            t=$(git log -1 --format=%ct -- "$f")
+            if [ "$t" -ge "$bestt" ]; then best="$f"; bestt="$t"; fi
+          done < <(git ls-files -z '*.zip')
+          if [ -z "$best" ]; then echo "No zip file found in the repository"; exit 1; fi
+          echo "Using zip: $best"
+          echo "ZIPNAME=$best" >> "$GITHUB_ENV"
+          unzip -o "$best" -d project
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - run: gradle assembleDebug
+        working-directory: project
+      - run: cp project/app/build/outputs/apk/debug/app-debug.apk BodyRoutine.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APK-BodyRoutine
+          path: BodyRoutine.apk
+      - name: Publish APK as a release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest BodyRoutine.apk --title "BodyRoutine APK" --notes "Built from: $ZIPNAME" --target "${{ github.sha }}"
